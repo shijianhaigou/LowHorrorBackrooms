@@ -1,0 +1,23 @@
+# build output
+/build/
+/out/
+/cmake-build-*/
+
+# Visual Studio / CMake
+.vs/
+CMakeUserPresets.json
+*.user
+*.suo
+*.sln.docstates
+ipch/
+
+# compiled / temporary files
+*.obj
+*.pdb
+*.ilk
+*.exe
+*.log
+
+# runtime output (in-game screenshots, F2)
+/screenshots/
+/docs/tour/
