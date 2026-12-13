@@ -12,6 +12,17 @@ constexpr int kSubFloor = 4;    // 地面 / 天花板每格细分数（2m / 4 = 
 constexpr int kSubWallU = 4;    // 墙面沿墙方向细分数
 constexpr int kSubWallV = 6;    // 墙面竖直方向细分数（3m / 6 = 0.5m）
 
+// 墙体厚度（米）：内隔墙量级。墙不再是一张纸，而是有厚度的盒体。
+//   * 单面墙（另一侧是实体）：正面保持在格边线上（与碰撞线完全重合，
+//     玩家碰撞半径 0.30m >> 厚度，视觉与碰撞不会穿插），厚度向实体一侧延伸；
+//   * 双面墙（两侧都是可行走区域、只是高差不连通）：两侧正面保持共面
+//     （反法线 + 背面剔除已保证不深度冲突），厚度以边线为中心对称分布。
+constexpr float kWallThick = 0.15f;
+
+// 悬垂吊顶板的厚度（米）：矿棉板量级。下垂的板子不再是一张纸，
+// 否则从侧面看是纸片、从背面看还会因为背面剔除直接消失。
+constexpr float kTileThick = 0.02f;
+
 // 荧光灯具尺寸（米）
 constexpr float kPanelHalfU = 0.60f;   // 灯板长边一半（1.2m）
 constexpr float kPanelHalfV = 0.30f;   // 灯板短边一半（0.6m）
@@ -252,6 +263,18 @@ Mesh buildMesh(const lvl::Level& level, uint64_t seed)
         });
 
         // ---------- 四面墙（只画不连通的那一面） ----------
+        // 墙是有厚度的盒体（kWallThick），不是一张纸，这样从侧面（沿墙方向）
+        // 看、或站在门洞拐角处看，墙垛都有真实的厚度：
+        //   * 正面永远贴在格边线上（与碰撞线完全重合），画法与原来一致；
+        //   * 单面墙（另一侧是实体）：厚度向实体一侧延伸，加顶盖 + 两端盖封口。
+        //     背面落在实体内部——从任何可行走位置看，视线进入实体必先穿过某张
+        //     正面——所以背面不需要画，只用顶盖和端盖封住从侧面看的开口；
+        //   * 双面墙（两侧都可行走，只是高差不连通）：两侧正面保持共面
+        //     （反法线 + 背面剔除已保证不深度冲突），整条边只加一次居中的端盖
+        //     （顶部两侧天花板已经封住，不需要顶盖），下标小的格子负责；
+        //   * 端盖在沿墙方向还有连续同平面墙段时跳过（内部接缝不需要盖，
+        //     否则每 2m 会多一条缝）；平时端盖藏在墙体里，只有墙段端头露在
+        //     门洞 / 拐角处时才看得见——正好就是原来像纸片的地方。
         for (int d = 0; d < 4; ++d) {
             if (!level.isWall(cc.x, cc.y, d)) continue;
             glm::vec2 a, bb;
@@ -279,6 +302,105 @@ Mesh buildMesh(const lvl::Level& level, uint64_t seed)
                 const float occ = level.wallOcclusion(q, cc.x, cc.y, d);                    // 与别的墙相交的阴角
                 v.ao = aoBase * aoTop * (1.0f - 0.40f * std::min(1.0f, occ));
             });
+
+            // ---- 厚度：顶盖 + 端盖 ----
+            const glm::vec2 outward(-n.x, -n.z);   // 厚度方向（单面墙：指向实体）
+            const glm::ivec2 nc(cc.x + lvl::kDirX[d], cc.y + lvl::kDirZ[d]);
+            const bool shared = level.walkable(nc.x, nc.y);   // 双面墙：两侧都可行走
+
+            // 端盖法线：沿墙切向、朝墙段外
+            const glm::vec2 tdir = glm::normalize(bb - a);
+            const glm::vec3 capN0(-tdir.x, 0.0f, -tdir.y);   // s=0 端
+            const glm::vec3 capN1(tdir.x, 0.0f, tdir.y);     // s=1 端
+            // 沿墙方向还有连续的同平面墙段 → 该端是内部接缝，不需要端盖
+            bool cont0, cont1;
+            if (d == lvl::PX || d == lvl::NX) {
+                cont0 = level.isWall(cc.x, cc.y - 1, d);
+                cont1 = level.isWall(cc.x, cc.y + 1, d);
+            } else {
+                cont0 = level.isWall(cc.x - 1, cc.y, d);
+                cont1 = level.isWall(cc.x + 1, cc.y, d);
+            }
+
+            // 端盖：竖直四边形，从厚度一侧封到另一侧。
+            // e0/e1 为厚度方向两端点的 XZ，he/heTop 为底部 / 顶部高度。
+            const auto endCap = [&](float he, float heTop, glm::vec2 e0, glm::vec2 e1,
+                                    glm::vec3 capN, float capGrime) {
+                const glm::vec3 fb(e0.x, he, e0.y);
+                const glm::vec3 bk(e1.x, he, e1.y);
+                b.patch(fb, bk, glm::vec3(bk.x, heTop, bk.z), glm::vec3(fb.x, heTop, fb.z),
+                        capN, 1, kSubWallV, [&](Vertex& v, float, float) {
+                    v.uv = glm::vec2(glm::dot(glm::vec2(v.pos.x, v.pos.z), outward) * 0.5f,
+                                      v.pos.y * 0.5f);
+                    v.mat = float(MatWallpaper);
+                    v.extra = capGrime;
+                    v.floorY = he;
+                    const float lh = v.pos.y - he;
+                    const float aoBase = 1.0f - 0.45f * (1.0f - smooth01(lh / 0.9f));
+                    const float aoTop  = 1.0f - 0.18f * (1.0f - smooth01((lvl::kCeil - lh) / 0.6f));
+                    const glm::vec2 q(v.pos.x + capN.x * 0.05f, v.pos.z + capN.z * 0.05f);
+                    const float occ = level.wallOcclusion(q, cc.x, cc.y, d);
+                    v.ao = aoBase * aoTop * (1.0f - 0.40f * std::min(1.0f, occ));
+                });
+            };
+
+            if (!shared) {
+                // 单面墙：顶盖从边线向实体内延伸 kWallThick（正反两面都画，
+                // 开了背面剔除所以每侧只会看到一面，不会深度冲突）
+                const glm::vec2 kA = a + outward * kWallThick;
+                const glm::vec2 kB = bb + outward * kWallThick;
+                for (int pass = 0; pass < 2; ++pass) {
+                    const glm::vec3 upN = (pass == 0) ? glm::vec3(0.0f, 1.0f, 0.0f)
+                                                      : glm::vec3(0.0f, -1.0f, 0.0f);
+                    // 前棱 = 正面顶边（与正面用完全相同的算式，保证无缝）
+                    const auto F = [&](float s) {
+                        const glm::vec2 p = a + (bb - a) * s;
+                        return glm::vec3(p.x, ha + (hb - ha) * s + lvl::kCeil, p.y);
+                    };
+                    const auto K = [&](float s) {
+                        const glm::vec2 p = kA + (kB - kA) * s;
+                        return glm::vec3(p.x, ha + (hb - ha) * s + lvl::kCeil, p.y);
+                    };
+                    b.patch(F(0.0f), F(1.0f), K(1.0f), K(0.0f), upN, kSubWallU, 1,
+                            [&](Vertex& v, float s, float) {
+                        v.uv = glm::vec2(v.pos.x, v.pos.z) * 0.5f;
+                        v.mat = float(MatWallpaper);
+                        v.extra = grime;
+                        v.floorY = ha + (hb - ha) * s;
+                        const float occ = level.wallOcclusion(glm::vec2(v.pos.x, v.pos.z), cc.x, cc.y, d);
+                        v.ao = 0.85f * (1.0f - 0.40f * std::min(1.0f, occ));
+                    });
+                }
+                // 端盖：[边线, 边线 + outward * 厚度]，零厚度墙段端头从此封口
+                if (!cont0) endCap(ha, ha + lvl::kCeil, a, a + outward * kWallThick, capN0, grime);
+                if (!cont1) endCap(hb, hb + lvl::kCeil, bb, bb + outward * kWallThick, capN1, grime);
+            } else {
+                // 双面墙：整条边只加一次居中的端盖（顶部两侧天花板已经封住）
+                const int here  = cc.y * lvl::kGrid + cc.x;
+                const int there = nc.y * lvl::kGrid + nc.x;
+                if (here < there) {
+                    const lvl::Cell& bc = level.at(nc.x, nc.y);
+                    const glm::vec2 bmn = level.cellMin(nc.x, nc.y);
+                    const float haB = level.cellFloorHeight(bc, a.x - bmn.x, a.y - bmn.y);
+                    const float hbB = level.cellFloorHeight(bc, bb.x - bmn.x, bb.y - bmn.y);
+                    float grimeB = 0.5f;
+                    if (bc.region < level.regions().size()) grimeB = level.regions()[bc.region].grime;
+                    const lvl::Mood moodB = lvl::Mood(bc.mood);
+                    if (moodB == lvl::Mood::Dead || moodB == lvl::Mood::Dim)
+                        grimeB = std::min(1.0f, grimeB + 0.35f);
+                    else if (moodB == lvl::Mood::Flicker)
+                        grimeB = std::min(1.0f, grimeB + 0.15f);
+                    const float capGrime = 0.5f * (grime + grimeB);
+                    const glm::vec2 eA0 = a - outward * (kWallThick * 0.5f);
+                    const glm::vec2 eA1 = a + outward * (kWallThick * 0.5f);
+                    const glm::vec2 eB0 = bb - outward * (kWallThick * 0.5f);
+                    const glm::vec2 eB1 = bb + outward * (kWallThick * 0.5f);
+                    if (!cont0) endCap(std::min(ha, haB), std::max(ha, haB) + lvl::kCeil,
+                                        eA0, eA1, capN0, capGrime);
+                    if (!cont1) endCap(std::min(hb, hbB), std::max(hb, hbB) + lvl::kCeil,
+                                        eB0, eB1, capN1, capGrime);
+                }
+            }
         }
 
         // ---------- 低恐细节：昏暗 / 熄灭区段里，偶尔有一块吊顶板脱落、悬垂着 ----------
@@ -305,14 +427,34 @@ Mesh buildMesh(const lvl::Level& level, uint64_t seed)
             const glm::vec3 v00(x0, ceilY - 0.004f, z0), v10(x0 + 1.0f, ceilY - 0.004f, z0);
             const glm::vec3 v11(x0 + 1.0f, ceilY - 0.004f, z0 + 1.0f), v01(x0, ceilY - 0.004f, z0 + 1.0f);
             b.quad(v00, v10, v11, v01, glm::vec3(0.0f, -1.0f, 0.0f), MatVoid, uvZero2, 1.0f, cell.h0, grime);
-            // 悬垂的板：绕铰链向下转 ang，朝向房间的面
+            // 悬垂的板：绕铰链向下转 ang，有厚度的盒体。
+            // 朝向房间的面是正面；厚度向空腔一侧延伸，并用四条侧边封口，
+            // 否则从侧面看就是一张纸，从背面看还会因为背面剔除直接消失。
             const glm::vec3 ha(hingeA.x, ceilY - 0.006f, hingeA.y);
             const glm::vec3 hb(hingeB.x, ceilY - 0.006f, hingeB.y);
             const glm::vec3 dir = glm::vec3(e.x * std::cos(ang), -std::sin(ang), e.y * std::cos(ang));
             const glm::vec3 tn = glm::normalize(glm::vec3(e.x * std::sin(ang), -std::cos(ang), e.y * std::sin(ang)));
             const glm::vec2 tuv[4] = { { ha.x * 0.5f, ha.z * 0.5f }, { hb.x * 0.5f, hb.z * 0.5f },
                                        { (hb.x + dir.x) * 0.5f, (hb.z + dir.z) * 0.5f }, { (ha.x + dir.x) * 0.5f, (ha.z + dir.z) * 0.5f } };
+            // 正面（朝向房间）
             b.quad(ha, hb, hb + dir, ha + dir, tn, MatCeiling, tuv, 0.85f, cell.h0, grime);
+            // 背面（向空腔一侧偏移一个板厚；铰链附近可能略探入黑暗空腔，
+            // 但洞口的深色盖板是不透明的，从下面看会被正常遮挡）
+            const glm::vec3 off = -tn * kTileThick;
+            b.quad(ha + off, hb + off, hb + dir + off, ha + dir + off, -tn, MatCeiling, tuv, 0.85f, cell.h0, grime);
+            // 四条侧边：厚度方向封口。法线取切向外侧（quad 会自动统一绕序）。
+            {
+                const glm::vec3 P[4] = { ha, hb, hb + dir, ha + dir };
+                const glm::vec3 center = (ha + hb) * 0.5f + dir * 0.5f;
+                for (int ei = 0; ei < 4; ++ei) {
+                    const glm::vec3 p0 = P[ei], p1 = P[(ei + 1) % 4];
+                    glm::vec3 en = glm::cross(p1 - p0, tn);
+                    if (glm::dot(en, (p0 + p1) * 0.5f - center) < 0.0f) en = -en;
+                    en = glm::normalize(en);
+                    const glm::vec2 euv[4] = { tuv[ei], tuv[(ei + 1) % 4], tuv[(ei + 1) % 4], tuv[ei] };
+                    b.quad(p0, p1, p1 + off, p0 + off, en, MatCeiling, euv, 0.85f, cell.h0, grime);
+                }
+            }
             ++m.looseTiles;
         }
     }
