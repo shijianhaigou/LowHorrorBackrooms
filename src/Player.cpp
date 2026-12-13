@@ -19,6 +19,18 @@ void Player::place(glm::vec3 eye, float yawDeg, float pitchDeg)
     mBobPhase = 0.0f;
     mStepIndex = 0;
     mBlocked = false;
+    mJumpY = 0.0f;
+    mJumpV = 0.0f;
+}
+
+void Player::tryJump()
+{
+    // 只有在地面上才能起跳：只给一个向上的初速度，后续由 update() 按重力积分。
+    // 不做人物建模与动画，效果就是视角先升后落。
+    if (mJumpY <= 0.001f) {
+        mJumpV = 3.2f;   // 初速度 3.2 m/s，重力 9.0 m/s^2 → 腾空约 0.7s、最高约 0.57m
+        mJumpY = 0.0001f;
+    }
 }
 
 void Player::update(const lvl::Level& level, float dt, int forward, int strafe, bool run)
@@ -70,7 +82,16 @@ void Player::update(const lvl::Level& level, float dt, int forward, int strafe, 
     mBob += (bobTarget - mBob) * (1.0f - std::exp(-dt * 12.0f));
 
     // 相机高度平滑跟随地面：上下坡、经过坡顶时不会一顿一顿
-    const float targetY = h + mEyeHeight + mBob;
+    // 跳跃是额外叠加的视角偏移：重力积分，落地归零（无人物建模/动画）
+    if (mJumpY > 0.0f || mJumpV != 0.0f) {
+        mJumpV -= 9.0f * dt;
+        mJumpY += mJumpV * dt;
+        if (mJumpY <= 0.0f) {
+            mJumpY = 0.0f;
+            mJumpV = 0.0f;
+        }
+    }
+    const float targetY = h + mEyeHeight + mBob + mJumpY;
     mEyeY += (targetY - mEyeY) * (1.0f - std::exp(-dt * 14.0f));
 
     mCamera.Position = glm::vec3(mPos.x, mEyeY, mPos.y);

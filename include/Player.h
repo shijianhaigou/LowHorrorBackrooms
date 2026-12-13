@@ -12,6 +12,7 @@
 //   * 碰撞：玩家是一个半径 0.3 米的圆柱。位移被细分成小步，每一步都做碰撞解算，
 //     所以既不会穿墙，也不会因为卡顿（一帧走很远）而隧穿到墙的另一侧；
 //   * 贴地：相机高度始终 = 脚下的地面高度 + 眼高，上下坡时平滑跟随。
+//   * 跳跃（空格）：只改变视角高度（无人物建模/动画），重力回落、落地归零。
 // ----------------------------------------------------------------------------
 class Player
 {
@@ -37,6 +38,10 @@ public:
     bool      isMoving() const   { return mSpeed > 0.25f; }
     // 上一帧有没有"想走却被墙挡住"
     bool      blocked() const    { return mBlocked; }
+    // 跳跃：只改变视角高度（无人物建模/动画）。空格触发，落地前再次按压无效。
+    void tryJump();
+    bool  isAirborne() const { return mJumpY > 0.001f; }
+    float jumpOffset() const { return mJumpY; }
     float     radius() const     { return mRadius; }
     // 累计走了几步（头部起伏每过半圈算一步；音频系统据此触发脚步声）
     int       stepsTaken() const { return mSteps; }
@@ -55,4 +60,6 @@ private:
     int      mSteps = 0;              // 步数（累计）
     int      mStepIndex = 0;          // 头部起伏已经走到第几个半圈
     bool     mBlocked = false;
+    float    mJumpY = 0.0f;             // 跳跃离地高度（米，仅视角偏移，无人物建模/动画）
+    float    mJumpV = 0.0f;             // 跳跃竖直速度（米/秒）
 };

@@ -110,7 +110,7 @@ void printUsage()
         "  --dumpaudio FILE                        离线合成 12 秒音频存成 WAV（嗡鸣 / 脚步 / 远处闷响），不打开声卡\n"
         "\n"
         "按键 / keys:\n"
-        "  WASD / 方向键 移动    Shift 奔跑    鼠标 视角    Esc 松开鼠标（再按一次退出）\n"
+        "  WASD / 方向键 移动    Shift 奔跑    空格 跳跃（仅视角升降）    鼠标 视角    Esc 松开鼠标（再按一次退出）\n"
         "  Tab 小地图开关        M 小地图 探索/全图    F2 截图\n"
         "  F 手电筒              1/2/3 雾模式    [ ] 曝光 -/+    P 后期处理开关    N 静音    H 显示这份说明\n"
         "  F11 全屏 / 窗口切换   Esc 先松开鼠标（再按一次退出）\n");
@@ -674,6 +674,11 @@ MoveInput handleInput(Game& g, const Options& opt, float dt)
     if (glfwGetKey(g.window, GLFW_KEY_D) == GLFW_PRESS || glfwGetKey(g.window, GLFW_KEY_RIGHT) == GLFW_PRESS) ++in.strafe;
     if (glfwGetKey(g.window, GLFW_KEY_A) == GLFW_PRESS || glfwGetKey(g.window, GLFW_KEY_LEFT) == GLFW_PRESS) --in.strafe;
     in.run = glfwGetKey(g.window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(g.window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+
+    // ---- 跳跃：空格。只改变视角高度（无人物建模/动画），落地前再按无效 ----
+    if (keyPressed(g, GLFW_KEY_SPACE)) {
+        g.player.tryJump();
+    }
 
     // ---- 鼠标视角 ----
     if (g.mouseCaptured && (g.mouseDX != 0.0 || g.mouseDY != 0.0)) {
